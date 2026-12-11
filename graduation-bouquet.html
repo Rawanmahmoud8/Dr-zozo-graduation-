@@ -1,0 +1,577 @@
+<title>Graduation bouquet</title>
+<meta name="claude:search" content="A 3D animated bouquet of white, cream and pink roses wrapped in white paper with a pink ribbon and a small graduation cap. The roses bloom open, the bouquet turns slowly, golden confetti and petals drift down, and a congratulations message fades in. Drag to rotate, pinch to zoom, tap Replay. A digital graduation gift card, also called a flower bouquet greeting.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  /* Layout: one full-bleed WebGL stage, caption overlaid at the bottom, small control bar under it. */
+  :root {
+    --bg: #050505;
+    --ink: #fbf4ea;
+    --soft: rgba(251, 244, 234, 0.82);
+    --gold: #f2d49b;
+    --pink: #f1a7bb;
+    --line: rgba(251, 244, 234, 0.3);
+    color-scheme: dark;
+  }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: 'Cairo', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    overflow: hidden;
+  }
+  #stage { position: relative; height: 100%; overflow: hidden; }
+  #glow {
+    position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse 70% 50% at 50% 36%, rgba(255, 165, 190, 0.2), rgba(255, 165, 190, 0.05) 45%, rgba(5, 5, 5, 0) 72%);
+  }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #status {
+    position: absolute; inset: 0; display: grid; place-items: center; text-align: center;
+    padding: 0 24px; color: var(--soft); font-size: 1rem; letter-spacing: 0.04em;
+    transition: opacity 0.8s ease; pointer-events: none;
+  }
+  #status.done { opacity: 0; }
+
+  #caption {
+    position: absolute; left: 0; right: 0; bottom: 58px; text-align: center; pointer-events: none;
+    padding-left: max(20px, env(safe-area-inset-left, 0px));
+    padding-right: max(20px, env(safe-area-inset-right, 0px));
+    opacity: 0; transform: translateY(14px);
+    transition: opacity 1.6s ease, transform 1.6s ease;
+  }
+  #caption.show { opacity: 1; transform: none; }
+  #caption p, #caption h1 { margin: 0; unicode-bidi: plaintext; }
+  .eyebrow { color: var(--gold); font-size: 0.78rem; font-weight: 600; letter-spacing: 0.3em; text-transform: uppercase; margin-bottom: 6px !important; }
+  h1 { display: flex; flex-direction: column; align-items: center; line-height: 1.15; font-weight: 400; }
+  .greeting { font-size: clamp(1.05rem, 4.2vw, 1.4rem); color: var(--soft); font-weight: 400; }
+  .name {
+    font-size: clamp(2.1rem, 9.5vw, 3.4rem); font-weight: 700; color: var(--gold);
+    text-shadow: 0 0 26px rgba(242, 212, 155, 0.45), 0 0 4px rgba(242, 212, 155, 0.3);
+    text-wrap: balance;
+  }
+  .message { max-width: 30rem; margin: 10px auto 0 !important; font-size: 1.02rem; line-height: 1.75; color: var(--soft); text-wrap: balance; }
+  .from { margin-top: 8px !important; color: var(--pink); font-weight: 600; }
+  .from:empty { display: none; }
+
+  #bar {
+    position: absolute; left: 0; right: 0; bottom: 12px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  .hint { font-size: 0.78rem; color: rgba(251, 244, 234, 0.5); min-width: 0; }
+  #replay {
+    min-height: 40px; padding: 0 16px; border-radius: 999px; cursor: pointer; flex: none;
+    font: 600 0.85rem 'Cairo', system-ui, sans-serif; color: var(--ink);
+    background: rgba(251, 244, 234, 0.07); border: 1px solid var(--line);
+  }
+  #replay:hover { background: rgba(251, 244, 234, 0.14); }
+  #replay:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { #caption { transition-duration: 0.01s; } }
+</style>
+
+<div id="stage">
+  <div id="glow"></div>
+  <canvas id="gl" aria-label="Animated 3D bouquet of roses with a graduation cap"></canvas>
+  <div id="status">Arranging the flowers…</div>
+  <div id="caption" aria-live="polite">
+    <p class="eyebrow" id="eyebrow" dir="auto"></p>
+    <h1><span class="greeting" id="greeting" dir="auto"></span><span class="name" id="name" dir="auto"></span></h1>
+    <p class="message" id="message" dir="auto"></p>
+    <p class="from" id="from" dir="auto"></p>
+  </div>
+  <div id="bar">
+    <span class="hint">Drag to turn · pinch to zoom</span>
+    <button id="replay" type="button">↻ Replay</button>
+  </div>
+</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+/* =====================================================================
+   EDIT ME — personalise the gift here
+   Arabic works too, e.g. GREETING = "مبروك التخرج" and a message in Arabic.
+   ===================================================================== */
+const FRIEND_NAME = "Dr Zozo";
+const GREETING    = "Congratulations";
+const MESSAGE     = "Congratulations on your graduation! So proud of you ❤️";
+const FROM        = "Rawan";
+const GRAD_YEAR   = "2026";
+const CLASS_LABEL = "Class of";
+
+/* Look & feel */
+const ROSE_COUNT     = 30;     // roses in the dome
+const ROTATION_SPEED = 0.35;   // radians per second
+const BLOOM_SECONDS  = 3.2;    // length of the opening animation
+const PETAL_PALETTES = [       // c = outer petals, inner = heart of the rose
+  { c: '#fbf8f2', inner: '#f2e6d2', weight: 34 },  // white
+  { c: '#f6e8d2', inner: '#e9cfa9', weight: 24 },  // cream
+  { c: '#f6cdd3', inner: '#ea9db1', weight: 24 },  // blush
+  { c: '#e88ba2', inner: '#cf5f82', weight: 11 },  // rose
+  { c: '#d85f82', inner: '#b23a62', weight: 7  },  // deep rose
+];
+
+/* ---------- small helpers ---------- */
+function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const rand = mulberry32(20261211);               // fixed seed: same bouquet every time
+const rr = (a, b) => a + (b - a) * rand();
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = THREE.MathUtils.smoothstep;
+const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
+const easeOutBounce = t => { const n = 7.5625, d = 2.75; if (t < 1 / d) return n * t * t; if (t < 2 / d) return n * (t -= 1.5 / d) * t + 0.75; if (t < 2.5 / d) return n * (t -= 2.25 / d) * t + 0.9375; return n * (t -= 2.625 / d) * t + 0.984375; };
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------- caption text ---------- */
+document.getElementById('eyebrow').textContent = `${CLASS_LABEL} ${GRAD_YEAR}`;
+document.getElementById('greeting').textContent = GREETING;
+document.getElementById('name').textContent = FRIEND_NAME;
+document.getElementById('message').textContent = MESSAGE;
+document.getElementById('from').textContent = FROM ? `— ${FROM}` : '';
+
+/* ---------- renderer / scene / camera ---------- */
+const stage = document.getElementById('stage');
+const canvas = document.getElementById('gl');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.setClearColor(0x000000, 0);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 60);
+const TARGET = new THREE.Vector3(0, -0.2, 0);
+
+const controls = new OrbitControls(camera, canvas);
+controls.target.copy(TARGET);
+controls.enableDamping = true;
+controls.dampingFactor = 0.07;
+controls.enablePan = false;
+controls.minPolarAngle = 0.55;
+controls.maxPolarAngle = 1.85;
+
+/* ---------- lighting: warm key, cool fill, pink rim, soft ambient ---------- */
+scene.add(new THREE.HemisphereLight(0xfff1e6, 0x2a1a22, 0.55));
+const key = new THREE.DirectionalLight(0xffe3c6, 2.6); key.position.set(3.5, 5, 5); scene.add(key);
+const fill = new THREE.DirectionalLight(0x9db8ff, 0.8); fill.position.set(-5, 1.5, 3); scene.add(fill);
+const rim = new THREE.DirectionalLight(0xffc4d8, 1.8); rim.position.set(-2.5, 3, -5); scene.add(rim);
+
+/* =====================================================================
+   PETALS & ROSES
+   ===================================================================== */
+// One curved petal: narrow base, widest around 60%, rounded tip, cupped sideways, top rolled back.
+function createPetal({ w, h, curl, flare }) {
+  const geo = new THREE.PlaneGeometry(1, 1, 8, 10);
+  const p = geo.attributes.position;
+  const colors = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    const u = p.getY(i) + 0.5;      // 0 base → 1 tip
+    const v = p.getX(i) * 2;        // -1 … 1 across
+    let prof = u < 0.6 ? 0.38 + 0.62 * Math.sin(u / 0.6 * Math.PI / 2)
+                       : Math.pow(Math.cos((u - 0.6) / 0.4 * Math.PI / 2), 0.45);
+    prof = Math.max(prof, 0.12);
+    const width = w * prof;
+    let z = -curl * v * v * w * 0.5 * (0.35 + 0.65 * u);         // cup toward the rose heart (-z)
+    z += flare * u * u * h * 0.5;                                  // tip bends outward
+    z += 0.35 * flare * Math.pow(u, 3) * v * v * w * 0.5;          // edges roll back near the tip
+    p.setXYZ(i, v * width / 2, u * h, z);
+    const shade = 0.68 + 0.32 * smooth(u, 0, 0.5) + 0.05 * u * v * v; // darker base = soft self-shadow
+    colors[i * 3] = colors[i * 3 + 1] = colors[i * 3 + 2] = shade;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Rings of petals from the heart (ring 0) to the outer petals (ring 3).
+const RINGS = [
+  { n: 3, r: 0.012, h: 0.17, w: 0.14, tilt: -0.10, y: 0.00,  curl: 0.9,  flare: 0.10 },
+  { n: 5, r: 0.040, h: 0.22, w: 0.18, tilt:  0.05, y: -0.01, curl: 0.8,  flare: 0.18 },
+  { n: 6, r: 0.080, h: 0.27, w: 0.22, tilt:  0.38, y: -0.02, curl: 0.6,  flare: 0.28 },
+  { n: 7, r: 0.115, h: 0.30, w: 0.25, tilt:  0.78, y: -0.03, curl: 0.45, flare: 0.40 },
+];
+const petalGeos = RINGS.map(r => [0, 1, 2].map(() => createPetal({
+  w: r.w * rr(0.92, 1.08), h: r.h * rr(0.94, 1.06), curl: r.curl * rr(0.85, 1.15), flare: r.flare * rr(0.8, 1.2),
+})));
+
+function petalMaterial(color) {
+  return new THREE.MeshPhysicalMaterial({
+    color, vertexColors: true, roughness: 0.62, metalness: 0,
+    sheen: 1, sheenRoughness: 0.5, sheenColor: color.clone().lerp(new THREE.Color(0xffffff), 0.5),
+    emissive: color.clone().multiplyScalar(0.07), side: THREE.DoubleSide,
+  });
+}
+
+function pickPalette() {
+  const total = PETAL_PALETTES.reduce((s, p) => s + p.weight, 0);
+  let x = rand() * total;
+  for (const p of PETAL_PALETTES) { if ((x -= p.weight) <= 0) return p; }
+  return PETAL_PALETTES[0];
+}
+
+// A single rose: petals in rings, each with a closed and an open tilt so it can bloom.
+function createRose(palette) {
+  const group = new THREE.Group();
+  const petals = [];
+  const outer = new THREE.Color(palette.c), inner = new THREE.Color(palette.inner);
+  RINGS.forEach((ring, ri) => {
+    const col = inner.clone().lerp(outer, ri / (RINGS.length - 1));
+    col.offsetHSL(rr(-0.012, 0.012), 0, rr(-0.025, 0.025));
+    const mat = petalMaterial(col);
+    const offset = rand() * Math.PI * 2;
+    for (let j = 0; j < ring.n; j++) {
+      const theta = offset + j / ring.n * Math.PI * 2 + rr(-0.18, 0.18);
+      const m = new THREE.Mesh(petalGeos[ri][Math.floor(rand() * 3)], mat);
+      m.rotation.order = 'YXZ';
+      m.position.set(Math.sin(theta) * ring.r, ring.y, Math.cos(theta) * ring.r);
+      m.rotation.y = theta + rr(-0.05, 0.05);
+      m.rotation.z = rr(-0.07, 0.07);
+      petals.push({
+        m, ring: ri, s: rr(0.92, 1.08),
+        openTilt: ring.tilt + rr(-0.08, 0.08),
+        closedTilt: -Math.asin(clamp((ring.r - 0.018) / (ring.h * 0.92), -1, 1)),
+      });
+      group.add(m);
+    }
+  });
+  // e: 0 = closed bud, 1 = open. Outer petals open first.
+  function setBloom(e) {
+    for (const p of petals) {
+      const pe = easeOutCubic(clamp(e * 1.45 - (RINGS.length - 1 - p.ring) * 0.14));
+      p.m.rotation.x = lerp(p.closedTilt, p.openTilt, pe);
+      p.m.scale.setScalar(p.s * (0.8 + 0.2 * pe));
+    }
+  }
+  setBloom(0);
+  return { group, setBloom };
+}
+
+/* =====================================================================
+   BOUQUET: dome of roses, filler blossoms, leaves
+   ===================================================================== */
+const DOME_R = 1.0;
+const CONE = { yTop: 0.02, H: 1.9, rTop: 1.2, rBot: 0.05 };
+const coneRadiusAt = y => CONE.rBot + (CONE.rTop - CONE.rBot) * ((y - (CONE.yTop - CONE.H)) / CONE.H);
+
+function createLeafGeometry(len, wid, tone) {
+  const geo = new THREE.PlaneGeometry(1, 1, 4, 10);
+  const p = geo.attributes.position, colors = new Float32Array(p.count * 3);
+  const c = new THREE.Color(tone);
+  for (let i = 0; i < p.count; i++) {
+    const u = p.getY(i) + 0.5, v = p.getX(i) * 2;
+    const width = wid * Math.pow(Math.sin(Math.PI * Math.min(1, u * 1.02)), 0.7);
+    const z = -Math.abs(v) * width * 0.22 - u * u * len * 0.3;     // folded along the vein, tip drooping
+    p.setXYZ(i, v * width / 2, u * len, z);
+    const shade = 0.75 + 0.25 * (1 - Math.abs(v)) * 0.8;
+    colors.set([c.r * shade, c.g * shade, c.b * shade], i * 3);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createBouquet() {
+  const group = new THREE.Group();
+  const roses = [];
+
+  // Foliage heart: a dark green ball so any gap between roses reads as leaves, not as a hole.
+  const heart = new THREE.Mesh(new THREE.SphereGeometry(0.93, 32, 24), new THREE.MeshStandardMaterial({ color: 0x1f4630, roughness: 0.9 }));
+  group.add(heart);
+
+  // Roses on a dome, spread with a golden-angle spiral so they never line up.
+  const maxAngle = THREE.MathUtils.degToRad(74);
+  const up = new THREE.Vector3(0, 1, 0);
+  for (let i = 0; i < ROSE_COUNT; i++) {
+    const t = (i + 0.5) / ROSE_COUNT;
+    const phi = Math.acos(1 - t * (1 - Math.cos(maxAngle)));
+    const az = i * 2.399963;
+    const dir = new THREE.Vector3(Math.sin(phi) * Math.cos(az), Math.cos(phi), Math.sin(phi) * Math.sin(az));
+    const rose = createRose(pickPalette());
+    rose.group.position.copy(dir).multiplyScalar(DOME_R * rr(0.99, 1.05));
+    rose.group.quaternion.setFromUnitVectors(up, dir);
+    rose.group.rotateY(rand() * Math.PI * 2);
+    rose.group.scale.setScalar(rr(0.95, 1.1));
+    rose.delay = (i / ROSE_COUNT) * 0.9 + rand() * 0.3;
+    roses.push(rose);
+    group.add(rose.group);
+  }
+
+  // Filler blossoms (baby's-breath style): tiny white dots between and above the roses.
+  const FILL = 150;
+  const fillers = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ color: 0xfffaf2, roughness: 0.7 }), FILL);
+  const m4 = new THREE.Object3D();
+  for (let i = 0; i < FILL; i++) {
+    const phi = Math.acos(1 - rand() * (1 - Math.cos(THREE.MathUtils.degToRad(78))));
+    const az = rand() * Math.PI * 2;
+    m4.position.set(Math.sin(phi) * Math.cos(az), Math.cos(phi), Math.sin(phi) * Math.sin(az)).multiplyScalar(rr(1.12, 1.3));
+    m4.scale.setScalar(rr(0.022, 0.04));
+    m4.updateMatrix();
+    fillers.setMatrixAt(i, m4.matrix);
+  }
+  group.add(fillers);
+
+  // Leaves fanning out around the rim, drooping over the paper.
+  const leafGeos = [0x2f6b41, 0x3b7a4b, 0x275a37].map(c => createLeafGeometry(rr(0.55, 0.7), 0.3, c));
+  const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.6, side: THREE.DoubleSide });
+  const leaves = new THREE.Group();
+  const LEAVES = 16;
+  for (let i = 0; i < LEAVES; i++) {
+    const az = i / LEAVES * Math.PI * 2 + rr(-0.12, 0.12);
+    const d = new THREE.Vector3(Math.cos(az), rr(0.05, 0.3), Math.sin(az)).normalize();
+    const zAxis = up.clone().sub(d.clone().multiplyScalar(up.dot(d))).normalize();
+    const xAxis = new THREE.Vector3().crossVectors(d, zAxis);
+    const mesh = new THREE.Mesh(leafGeos[i % 3], leafMat);
+    mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, d, zAxis));
+    mesh.position.set(Math.cos(az) * 0.88, 0.2, Math.sin(az) * 0.88);
+    mesh.scale.setScalar(rr(0.9, 1.15));
+    leaves.add(mesh);
+  }
+  group.add(leaves);
+
+  return { group, roses, fillers, leaves };
+}
+
+/* =====================================================================
+   WRAPPING PAPER, RIBBON, BOW
+   ===================================================================== */
+function makePaperTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 512;
+  const g = c.getContext('2d');
+  g.fillStyle = '#faf6f0'; g.fillRect(0, 0, 512, 512);
+  const img = g.getImageData(0, 0, 512, 512);
+  for (let i = 0; i < img.data.length; i += 4) {          // fine paper grain
+    const n = (rand() - 0.5) * 14;
+    img.data[i] += n; img.data[i + 1] += n; img.data[i + 2] += n;
+  }
+  g.putImageData(img, 0, 0);
+  for (let i = 0; i < 170; i++) {                          // crinkle lines, dark and light
+    g.strokeStyle = rand() < 0.5 ? 'rgba(120,100,90,0.10)' : 'rgba(255,255,255,0.35)';
+    g.lineWidth = rr(0.5, 1.7);
+    g.beginPath();
+    const x = rand() * 512, y = rand() * 512;
+    g.moveTo(x, y); g.lineTo(x + rr(-90, 90), y + rr(-90, 90)); g.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 3);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function createWrapping() {
+  const geo = new THREE.CylinderGeometry(CONE.rTop, CONE.rBot, CONE.H, 96, 40, true);
+  geo.translate(0, CONE.yTop - CONE.H / 2, 0);
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    let x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const u = (CONE.yTop - y) / CONE.H;                    // 0 at the rim → 1 at the tip
+    const th = Math.atan2(z, x);
+    const folds = Math.cos(5 * th + u * 2.5) * 0.6 + Math.cos(9 * th - u * 1.5) * 0.4 + 0.5 * Math.cos(17 * th + u * 4);
+    const k = 1 + (0.05 * (1 - u) + 0.01) * folds;         // soft folds, strongest near the rim
+    x *= k; z *= k;
+    y += Math.max(0, 1 - u * 18) * 0.07 * Math.sin(6 * th + 1);   // wavy top edge
+    p.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  const tex = makePaperTexture();
+  return new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    color: 0xffffff, map: tex, bumpMap: tex, bumpScale: 1.4, roughness: 0.85, side: THREE.DoubleSide,
+  }));
+}
+
+function createRibbon() {
+  const group = new THREE.Group();
+  const satin = new THREE.MeshPhysicalMaterial({ color: 0xe0668c, roughness: 0.3, sheen: 1, sheenColor: new THREE.Color(0xffc3d6), sheenRoughness: 0.35, side: THREE.DoubleSide });
+  const yR = -0.85, hh = 0.16, grow = 1.055;
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(coneRadiusAt(yR + hh / 2) * grow, coneRadiusAt(yR - hh / 2) * grow, hh, 96, 1, true), satin);
+  band.position.y = yR;
+  group.add(band);
+
+  // Bow on the front, tilted to follow the cone's slope.
+  const bow = new THREE.Group();
+  const loopGeo = new THREE.TorusGeometry(0.12, 0.036, 12, 36);
+  for (const s of [-1, 1]) {
+    const loop = new THREE.Mesh(loopGeo, satin);
+    loop.scale.set(1.3, 1, 0.55); loop.position.set(s * 0.16, 0.02, 0); loop.rotation.z = -s * 0.32;
+    bow.add(loop);
+  }
+  const knot = new THREE.Mesh(new THREE.SphereGeometry(0.065, 20, 16), satin); knot.scale.z = 0.8; bow.add(knot);
+  for (const s of [-1, 1]) {
+    const tail = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.36), satin);
+    tail.position.set(s * 0.07, -0.2, -0.01); tail.rotation.z = s * 0.28; bow.add(tail);
+  }
+  bow.position.set(0, yR, coneRadiusAt(yR) * grow + 0.03);
+  bow.rotation.x = 0.42;
+  group.add(bow);
+  return group;
+}
+
+/* =====================================================================
+   GRADUATION CAP (mortarboard, gold button and tassel)
+   ===================================================================== */
+function createGradCap() {
+  const g = new THREE.Group();
+  const black = new THREE.MeshStandardMaterial({ color: 0x17171c, roughness: 0.55, metalness: 0.1 });
+  const gold = new THREE.MeshStandardMaterial({ color: 0xe8c26a, roughness: 0.35, metalness: 0.8 });
+  const skull = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.31, 0.2, 40), black); skull.position.y = 0.1;
+  const board = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.035, 0.95), black); board.position.y = 0.215; board.rotation.y = Math.PI / 4;
+  const button = new THREE.Mesh(new THREE.SphereGeometry(0.036, 16, 12), gold); button.position.y = 0.245;
+  const cord = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.248, 0), new THREE.Vector3(0.2, 0.272, 0), new THREE.Vector3(0.45, 0.255, 0),
+    new THREE.Vector3(0.65, 0.232, 0), new THREE.Vector3(0.69, 0.14, 0), new THREE.Vector3(0.69, 0.04, 0),
+  ]), 40, 0.011, 8), gold);
+  const tasselHead = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.06, 12), gold); tasselHead.position.set(0.69, 0.03, 0);
+  const tasselFringe = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.16, 14, 1, true), gold); tasselFringe.position.set(0.69, -0.08, 0); tasselFringe.rotation.x = Math.PI;
+  tasselFringe.material = gold.clone(); tasselFringe.material.side = THREE.DoubleSide;
+  g.add(skull, board, button, cord, tasselHead, tasselFringe);
+  return g;
+}
+
+/* =====================================================================
+   CONFETTI + DRIFTING PETALS (world space, not part of the spinning bouquet)
+   ===================================================================== */
+function createConfetti() {
+  const group = new THREE.Group();
+  const dummy = new THREE.Object3D();
+  const COUNT = 120, PETALS = 26;
+  const confetti = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.05, 0.085), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), COUNT);
+  const drift = new THREE.InstancedMesh(createPetal({ w: 0.09, h: 0.13, curl: 0.5, flare: 0.1 }), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }), PETALS);
+  confetti.frustumCulled = drift.frustumCulled = false;
+  const cols = ['#f2d49b', '#e8c26a', '#fff3d6', '#f1a7bb', '#ffffff'].map(c => new THREE.Color(c));
+  const pcols = ['#f6cdd3', '#fbf8f2', '#ea9db1'].map(c => new THREE.Color(c));
+  const mk = () => ({ x: rr(-1, 1), y: rr(-3.4, 4), z: rr(-1.6, 1.2), v: rr(0.22, 0.5), sway: rr(0.1, 0.3), ph: rr(0, 6.28), r: [rr(-2, 2), rr(-2, 2), rr(-2, 2)], s: rr(0.8, 1.3), delay: rr(0, 2.5) });
+  const a = Array.from({ length: COUNT }, mk), b = Array.from({ length: PETALS }, mk);
+  a.forEach((_, i) => confetti.setColorAt(i, cols[i % cols.length]));
+  b.forEach((_, i) => drift.setColorAt(i, pcols[i % pcols.length]));
+  group.add(confetti, drift);
+  let halfW = 2;
+
+  function run(mesh, items, dt, since) {
+    items.forEach((it, i) => {
+      it.y -= it.v * dt; if (it.y < -3.4) it.y += 7.6;
+      const appear = smooth(since - it.delay, 0, 0.8);
+      dummy.position.set(it.x * halfW + Math.sin(since * 0.7 + it.ph) * it.sway, it.y, it.z);
+      dummy.rotation.set(since * it.r[0], since * it.r[1], since * it.r[2]);
+      dummy.scale.setScalar(it.s * appear);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+  return {
+    group,
+    setHalfWidth(w) { halfW = w; },
+    update(dt, since) { run(confetti, a, dt, since); run(drift, b, dt, since); },
+  };
+}
+
+/* ---------- assemble ---------- */
+const bouquet = createBouquet();
+const wrapping = createWrapping();
+const ribbon = createRibbon();
+const cap = createGradCap();
+const CAP_REST_Y = 1.28;
+cap.position.set(0, CAP_REST_Y, -0.08);
+cap.rotation.set(-0.28, 0, 0.12);
+
+const bouquetGroup = new THREE.Group();   // spins as one piece
+bouquetGroup.add(bouquet.group, wrapping, ribbon, cap);
+const floater = new THREE.Group();         // bobs gently
+floater.add(bouquetGroup);
+scene.add(floater);
+
+const confetti = createConfetti();
+scene.add(confetti.group);
+
+/* ---------- responsive camera: fits the bouquet, leaves room for the caption ---------- */
+function resize() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  const reserve = Math.min(0.36, 250 / h);                  // share of the height kept for the caption
+  const vt = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const dist = Math.max(1.85 / (vt * (1 - reserve)), 1.7 / (vt * camera.aspect)) * 1.02;
+  const dir = camera.position.clone().sub(controls.target);
+  if (dir.lengthSq() < 1e-6) dir.set(0, 0.2, 1);
+  camera.position.copy(controls.target).add(dir.normalize().multiplyScalar(dist));
+  controls.minDistance = dist * 0.55; controls.maxDistance = dist * 1.7;
+  camera.setViewOffset(w, h, 0, h * reserve / 2, w, h);     // lifts the bouquet above the caption
+  camera.updateProjectionMatrix();
+  confetti.setHalfWidth(vt * dist * camera.aspect * 1.05);
+}
+camera.position.set(0, 0.1, 10);
+new ResizeObserver(resize).observe(stage);
+resize();
+
+/* ---------- timeline ---------- */
+const captionEl = document.getElementById('caption');
+const statusEl = document.getElementById('status');
+const state = { T: reduceMotion ? 10 : 0, last: performance.now(), dragging: false, resumeAt: 0, bloomDone: false, firstFrame: true };
+
+controls.addEventListener('start', () => { state.dragging = true; });
+controls.addEventListener('end', () => { state.dragging = false; state.resumeAt = performance.now() + 1800; });
+
+document.getElementById('replay').addEventListener('click', () => {
+  state.T = 0; state.bloomDone = false;
+  captionEl.classList.remove('show');
+  cap.position.y = CAP_REST_Y + 1.6;
+});
+
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, (now - state.last) / 1000);
+  state.last = now;
+  state.T += dt;
+  const T = state.T;
+
+  // 1) Roses bloom, staggered so they open like a wave across the dome.
+  if (!state.bloomDone) {
+    for (const r of bouquet.roses) {
+      const e = clamp((T - r.delay) / 1.9);
+      r.setBloom(e);
+      r.group.visible = e > 0 || T > 0.05;
+    }
+    const grow = easeOutCubic(clamp(T / BLOOM_SECONDS));
+    bouquet.fillers.scale.setScalar(0.55 + 0.45 * grow);
+    bouquet.leaves.scale.setScalar(0.6 + 0.4 * grow);
+    if (T > BLOOM_SECONDS) state.bloomDone = true;
+  }
+
+  // 2) The cap drops in and bounces just as the roses finish opening.
+  const c = clamp((T - (BLOOM_SECONDS - 0.6)) / 1.0);
+  cap.position.y = CAP_REST_Y + (1 - easeOutBounce(c)) * 1.6;
+  cap.visible = c > 0;
+  cap.rotation.y = (1 - c) * 1.4;
+
+  // 3) Slow spin (pauses while the viewer drags) and a gentle float.
+  if (!state.dragging && now > state.resumeAt && !reduceMotion) bouquetGroup.rotation.y += ROTATION_SPEED * dt;
+  floater.position.y = Math.sin(T * 1.3) * 0.035;
+  floater.scale.setScalar(1 + Math.sin(T * 1.7) * 0.006);
+
+  // 4) Confetti starts once the bloom is nearly done; caption fades in after.
+  confetti.update(dt, T - (BLOOM_SECONDS - 0.3));
+  if (T > BLOOM_SECONDS + 0.2) captionEl.classList.add('show');
+
+  controls.update();
+  renderer.render(scene, camera);
+  if (state.firstFrame) { state.firstFrame = false; statusEl.classList.add('done'); }
+}
+requestAnimationFrame(animate);
+
+window.addEventListener('error', () => { statusEl.classList.remove('done'); statusEl.textContent = 'Could not draw the bouquet on this device.'; });
+</script>
